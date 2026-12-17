@@ -1,0 +1,66 @@
+name: Upstream
+
+on:
+  schedule:
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: upstream
+  cancel-in-progress: false
+
+jobs:
+  upstream:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM: https://github.com/doitsujin/dxvk.git
+      GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Mirror upstream master to master
+        run: |
+          git fetch --no-tags "$UPSTREAM" master
+          git push --force origin FETCH_HEAD:refs/heads/master
+
+      - name: Check the patches against upstream master
+        run: |
+          git config --global user.name "GameNative CI"
+          git config --global user.email "ci@gamenative.app"
+          git clone -q --depth 1 --branch master "$UPSTREAM" check-master
+          git -C check-master am -q "$PWD"/patches/*.patch
+
+      - name: Open a PR for a new upstream release
+        run: |
+          current="$(cat DXVK_TAG)"
+          latest="$(git ls-remote --tags --refs "$UPSTREAM" 'v*' | sed 's|.*refs/tags/||' \
+            | grep -E '^v[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)"
+          echo "pinned $current, latest $latest"
+          if [ "$latest" = "$current" ] || [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)" = "$current" ]; then
+            exit 0
+          fi
+          branch="dxvk-${latest#v}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists"
+            exit 0
+          fi
+          git clone -q --depth 1 --branch "$latest" "$UPSTREAM" check-tag
+          if ! git -C check-tag am -q "$PWD"/patches/*.patch; then
+            echo "::error::The patches do not apply to $latest. Update them by hand (see README)."
+            exit 1
+          fi
+          git checkout -q -b "$branch"
+          echo "$latest" > DXVK_TAG
+          git commit -q -am "Move to DXVK ${latest#v}"
+          git push -q origin "$branch"
+          gh pr create --base gamenative --head "$branch" --title "Move to DXVK ${latest#v}" \
+            --body "Upstream released $latest and the patch series applies to it. The Build run on this branch produces the packages; tag v${latest#v}-gn1 after merging to publish them."
+          gh workflow run build.yml --ref "$branch"
