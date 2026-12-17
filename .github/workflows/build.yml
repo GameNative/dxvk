@@ -1,0 +1,63 @@
+name: Build
+
+on:
+  push:
+    branches: [gamenative]
+    tags: ['v*-gn*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux/archlinux:base-devel
+
+    steps:
+      - name: Set up container
+        run: |
+          pacman -Syu --needed --noconfirm git meson mingw-w64-gcc glslang hwdata python
+          git config --global --add safe.directory '*'
+          git config --global user.name "GameNative CI"
+          git config --global user.email "ci@gamenative.app"
+          curl -sSLO https://github.com/mstorsjo/llvm-mingw/releases/download/20260908/llvm-mingw-20260908-ucrt-ubuntu-22.04-x86_64.tar.xz
+          mkdir /opt/llvm-mingw
+          tar -C /opt/llvm-mingw -xf llvm-mingw-*.tar.xz --strip-components=1
+
+      - name: Check out patches
+        uses: actions/checkout@v4
+
+      - name: Check out DXVK and apply patches
+        run: |
+          DXVK_TAG="$(cat DXVK_TAG)"
+          git clone --depth 1 --branch "$DXVK_TAG" --recurse-submodules --shallow-submodules \
+            https://github.com/doitsujin/dxvk.git dxvk
+          git -C dxvk am "$PWD"/patches/*.patch
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${DXVK_TAG#v}-gn-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          # llvm-mingw last, as upstream does: GCC builds x64/x86, llvm-mingw builds ARM64X.
+          export PATH="$PATH:/opt/llvm-mingw/bin"
+          cd dxvk
+          ./package-release.sh "$VERSION" "$GITHUB_WORKSPACE/build" --no-package --build-arm64x
+
+      - name: Package
+        run: python3 scripts/package-wcp.py "build/dxvk-$VERSION" "$VERSION" out
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: dxvk-${{ env.VERSION }}
+          path: out/*.wcp
+          if-no-files-found: error
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.wcp
