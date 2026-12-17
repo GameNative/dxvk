@@ -8,6 +8,10 @@ Upstream [DXVK](https://github.com/doitsujin/dxvk) plus a small patch series, bu
   - `dxvk-<version>.wcp`: x64 + x86, for x86_64 Proton.
   - `dxvk-<version>-arm64ec.wcp`: ARM64X + x86, for ARM64EC Proton.
 
+## Staying up to date
+
+The Upstream workflow runs daily. It mirrors upstream `master` to our `master`, checks that the patches still apply to it, and opens a `dxvk-<version>` PR when upstream tags a release the patches apply to. If they do not apply, the run fails and the patches need updating by hand (below). Upstream commits that change `.github/workflows` need a `SYNC_TOKEN` secret with the workflow scope to mirror.
+
 ## Patches
 
 | Patch | What it does | Origin |
