@@ -18,6 +18,7 @@ The Upstream workflow runs daily. It mirrors upstream `master` to our `master`, 
 |---|---|---|
 | 0001 | Keyed-mutex shared textures work when the driver cannot export timeline semaphores (Turnip and the Qualcomm driver on Android). Fixes green video in Unreal Engine games. | [Allie9Lives/PukeyDS](https://github.com/Allie9Lives/PukeyDS), butilly/dxvk#29 |
 | 0002 | Asynchronous pipeline compilation (`DXVK_ASYNC=1`). | [Ph42oN/dxvk-gplasync](https://gitlab.com/Ph42oN/dxvk-gplasync) |
+| 0003 | Runs on drivers without 8-bit and 16-bit storage buffer access (Turnip on Adreno a6xx). The D3D9 software vertex processing shader stores 32-bit words. | GameNative |
 
 ## Moving to a new DXVK release
 

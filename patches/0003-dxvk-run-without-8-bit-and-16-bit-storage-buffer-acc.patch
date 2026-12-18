@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Fri, 18 Dec 2026 13:02:04 +0530
+Subject: [PATCH] dxvk: run without 8-bit and 16-bit storage buffer access
+
+Turnip on Adreno a6xx does not expose storageBuffer8BitAccess or
+storageBuffer16BitAccess. Make both optional and have the D3D9 SWVP
+shader store sub-dword vertex elements as 32-bit words, packing FLOAT16
+elements with PackHalf2x16.
+---
+ src/d3d9/d3d9_swvp_emu.cpp    | 44 +++++++++++++++++++++++++++++++----
+ src/dxvk/dxvk_device_info.cpp |  4 ++--
+ 2 files changed, 41 insertions(+), 7 deletions(-)
+
+diff --git a/src/d3d9/d3d9_swvp_emu.cpp b/src/d3d9/d3d9_swvp_emu.cpp
+index 9b67e3ba..3735fed0 100644
+--- a/src/d3d9/d3d9_swvp_emu.cpp
++++ b/src/d3d9/d3d9_swvp_emu.cpp
+@@ -121,7 +121,7 @@ namespace dxvk {
+ 
+         if (e) {
+           // Found a valid element at the current offset
+-          uavType.addStructMember(GetTypeForDecltype(D3DDECLTYPE(e->Type)));
++          uavType.addStructMember(GetStorageType(D3DDECLTYPE(e->Type)));
+ 
+           // Map to location based on semantic
+           sm3::Semantic semantic = {};
+@@ -235,10 +235,10 @@ namespace dxvk {
+           return ir::BasicType(ir::ScalarType::eU32, 1u);
+ 
+         case D3DDECLTYPE_FLOAT16_2:
+-          return ir::BasicType(ir::ScalarType::eF16, 2u);
++          return ir::BasicType(ir::ScalarType::eU32, 1u);
+ 
+         case D3DDECLTYPE_FLOAT16_4:
+-          return ir::BasicType(ir::ScalarType::eF16, 4u);
++          return ir::BasicType(ir::ScalarType::eU32, 2u);
+ 
+         default:
+           Logger::err(str::format("SWVP: Unsupported decltype ", ty));
+@@ -246,6 +246,17 @@ namespace dxvk {
+       }
+     }
+ 
++    dxbc_spv::ir::BasicType GetStorageType(D3DDECLTYPE ty) {
++      using namespace dxbc_spv;
++
++      auto type = GetTypeForDecltype(ty);
++
++      if (type.byteSize() >= 4u * type.getVectorSize())
++        return type;
++
++      return ir::BasicType(ir::ScalarType::eU32, type.byteSize() / 4u);
++    }
++
+     dxbc_spv::ir::SsaDef ProcessElement(
+             dxbc_spv::ir::Builder&      builder,
+             dxbc_spv::ir::SsaDef        entryPoint,
+@@ -305,7 +316,14 @@ namespace dxvk {
+ 
+       // Build and return result vector
+       auto type = GetTypeForDecltype(D3DDECLTYPE(element.Type));
+-      return packElement(builder, element, type, components.data());
++      auto value = packElement(builder, element, type, components.data());
++
++      auto storageType = GetStorageType(D3DDECLTYPE(element.Type));
++
++      if (storageType != type)
++        value = builder.add(ir::Op::Cast(storageType, value));
++
++      return value;
+     }
+ 
+     dxbc_spv::ir::SsaDef convertElement(
+@@ -372,7 +390,7 @@ namespace dxvk {
+ 
+         case D3DDECLTYPE_FLOAT16_2:
+         case D3DDECLTYPE_FLOAT16_4:
+-          return builder.add(ir::Op::ConvertFtoF(ir::ScalarType::eF16, value));
++          return value;
+ 
+         default:
+           // We already log an error
+@@ -406,6 +424,22 @@ namespace dxvk {
+           return result;
+         }
+ 
++        case D3DDECLTYPE_FLOAT16_2:
++        case D3DDECLTYPE_FLOAT16_4: {
++          std::array<ir::SsaDef, 2u> halves = { };
++
++          for (uint32_t i = 0u; i < type.getVectorSize(); i++) {
++            auto pair = builder.add(ir::Op::CompositeConstruct(
++              ir::BasicType(ir::ScalarType::eF32, 2u), values[2u * i], values[2u * i + 1u]));
++            halves[i] = builder.add(ir::Op::ConvertF32toPackedF16(ir::ScalarType::eU32, pair));
++          }
++
++          if (type.isScalar())
++            return halves[0u];
++
++          return builder.add(ir::Op::CompositeConstruct(type, halves[0u], halves[1u]));
++        }
++
+         // For everything else, just build a regular old vector
+         default: {
+           if (type.isScalar())
+diff --git a/src/dxvk/dxvk_device_info.cpp b/src/dxvk/dxvk_device_info.cpp
+index 0720e783..12580480 100644
+--- a/src/dxvk/dxvk_device_info.cpp
++++ b/src/dxvk/dxvk_device_info.cpp
+@@ -916,12 +916,12 @@ namespace dxvk {
+       ENABLE_FEATURE(core.features, wideLines, false),
+ 
+       ENABLE_FEATURE(vk11, shaderDrawParameters, true),
+-      ENABLE_FEATURE(vk11, storageBuffer16BitAccess, true),
++      ENABLE_FEATURE(vk11, storageBuffer16BitAccess, false),
+       ENABLE_FEATURE(vk11, storagePushConstant16, false),
+ 
+       ENABLE_FEATURE(vk12, bufferDeviceAddress, true),
+       ENABLE_FEATURE(vk12, descriptorIndexing, true),
+-      ENABLE_FEATURE(vk12, storageBuffer8BitAccess, true),
++      ENABLE_FEATURE(vk12, storageBuffer8BitAccess, false),
+       ENABLE_FEATURE(vk12, storagePushConstant8, false),
+       ENABLE_FEATURE(vk12, shaderUniformTexelBufferArrayDynamicIndexing, false),
+       ENABLE_FEATURE(vk12, shaderStorageTexelBufferArrayDynamicIndexing, false),
